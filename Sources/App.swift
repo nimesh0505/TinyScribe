@@ -30,6 +30,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         state.hideOverlay = { [weak self] in self?.panel.hide() }
         state.openWindow = { [weak self] in self?.showWindow() }
         state.registerShortcut()
+        // A user can close the window before finishing setup in System Settings.
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if self.window?.isVisible == true { self.state.refreshPermissions() }
+            else if self.state.waitingForFunctionKey { self.state.refreshFunctionKey() }
+        }
+        timer.tolerance = 0.3
+        RunLoop.main.add(timer, forMode: .common)
+        permissions = timer
         let center = NSWorkspace.shared.notificationCenter
         for event in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
                       NSWorkspace.screensDidSleepNotification] {
@@ -42,6 +51,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        permissions?.invalidate()
         PasteTransaction.restoreOnExit()
     }
 
@@ -78,27 +88,50 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !symbol.isEmpty { entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
             menu.addItem(entry)
         }
-        add("TinyScribe   ·   English   ·   Offline", nil)
+        add("TinyScribe   ·   \(state.language.name)   ·   On device", nil)
         menu.addItem(.separator())
         if state.active {
             add("Finish Dictation", #selector(finish), "checkmark.circle")
             add("Cancel Dictation", #selector(cancel), "xmark.circle")
-        } else if !state.busy {
+        } else if !state.busy && state.downloading == nil {
             add("Start Dictation    " + (state.keyWorks ? state.shortcut.rawValue : ""), #selector(record), "mic")
             if !state.notes.isEmpty { add("Copy Last Dictation", #selector(copyLast), "doc.on.doc") }
         }
         menu.addItem(.separator())
         add("Open TinyScribe", #selector(home), "waveform")
+        if !state.busy {
+            add("Dictation Language", nil, "globe")
+            let languages = NSMenu()
+            menu.items.last?.submenu = languages
+            if state.downloading == nil {
+                for option in SpeechLanguage.all where state.installedPacks.contains(option.pack) {
+                    let item = languages.addItem(withTitle: option.name, action: #selector(selectLanguage(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = option.id
+                    item.state = option == state.language ? .on : .off
+                }
+                languages.addItem(.separator())
+            }
+            languages.addItem(withTitle: state.downloading == nil ? "Manage Languages…" : "View Download…",
+                              action: #selector(manageLanguages), keyEquivalent: "").target = self
+        }
         add("Dictionary", #selector(dictionary), "character.book.closed")
         add("Settings…", #selector(settings), "gearshape")
         menu.addItem(.separator())
         add("Quit TinyScribe", #selector(quit))
     }
 
-    @objc private func home() { state.page = .dictate; showWindow() }
-    @objc private func dictionary() { state.page = .dictionary; showWindow() }
-    @objc private func settings() { state.page = .settings; showWindow() }
-    @objc private func record() { state.start(handsFree: true) }
+    @objc private func selectLanguage(_ sender: NSMenuItem) {
+        guard let code = sender.representedObject as? String,
+              let choice = SpeechLanguage.all.first(where: { $0.id == code }) else { return }
+        state.chooseLanguage(choice)
+    }
+
+    @objc private func manageLanguages() { state.showLanguages = true; showWindow() }
+    @objc private func home() { state.showLanguages = state.downloading != nil; state.page = .dictate; showWindow() }
+    @objc private func dictionary() { state.showLanguages = state.downloading != nil; state.page = .dictionary; showWindow() }
+    @objc private func settings() { state.showLanguages = state.downloading != nil; state.page = .settings; showWindow() }
+    @objc private func record() { state.start(mode: .toggle) }
     @objc private func finish() { state.stop() }
     @objc private func cancel() { state.stop(cancel: true) }
     @objc private func copyLast() { if let note = state.notes.first { state.copy(note) } }
@@ -108,13 +141,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let image = NSImage(systemSymbolName: active ? "record.circle.fill" : "waveform", accessibilityDescription: "TinyScribe")
         item.button?.image = image
         item.button?.contentTintColor = active ? .systemRed : nil
-        item.button?.toolTip = active ? "TinyScribe is listening" : "TinyScribe · English dictation"
+        item.button?.toolTip = active ? "TinyScribe is listening" : "TinyScribe · \(state.language.name) dictation"
     }
 
     private func showWindow() {
         state.refreshPermissions()
         if window == nil {
-            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 642, height: 586),
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 594, height: 552),
                                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                                backing: .buffered, defer: false)
             win.title = "TinyScribe"
@@ -125,19 +158,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             win.contentView = NSHostingView(rootView: MainView(app: state))
             win.center()
             window = win
-            NotificationCenter.default.addObserver(self, selector: #selector(closed), name: NSWindow.willCloseNotification, object: win)
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
-        if permissions == nil {
-            permissions = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-                if let self, self.window?.isVisible == true { self.state.refreshPermissions() }
-            }
-        }
-    }
-
-    @objc private func closed() {
-        permissions?.invalidate()
-        permissions = nil
     }
 }

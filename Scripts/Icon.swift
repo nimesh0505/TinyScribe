@@ -19,14 +19,14 @@ for size in [16, 32, 128, 256, 512] {
         NSColor.black.setFill()
         tile.fill()
         NSGraphicsContext.restoreGraphicsState()
-        let top = NSColor(srgbRed: 0.08, green: 0.36, blue: 0.35, alpha: 1)
-        let base = NSColor(srgbRed: 0.01, green: 0.10, blue: 0.13, alpha: 1)
+        let top = NSColor(srgbRed: 0.36, green: 0.29, blue: 0.84, alpha: 1)
+        let base = NSColor(srgbRed: 0.065, green: 0.08, blue: 0.21, alpha: 1)
         NSGradient(starting: top, ending: base)!.draw(in: tile, angle: -65)
         tile.lineWidth = 8
         NSColor.white.withAlphaComponent(0.15).setStroke()
         tile.stroke()
-        let bright = NSColor(srgbRed: 0.78, green: 1, blue: 0.90, alpha: 1)
-        let deep = NSColor(srgbRed: 0.17, green: 0.86, blue: 0.68, alpha: 1)
+        let bright = NSColor(srgbRed: 0.94, green: 0.95, blue: 1, alpha: 1)
+        let deep = NSColor(srgbRed: 0.58, green: 0.66, blue: 1, alpha: 1)
         for (index, h) in [142, 322, 506, 264, 386, 164].enumerated() {
             let rect = NSRect(x: 222 + 102 * index, y: 512 - h/2, width: 70, height: h)
             let bar = NSBezierPath(roundedRect: rect, xRadius: 35, yRadius: 35)

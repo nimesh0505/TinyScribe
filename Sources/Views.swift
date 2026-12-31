@@ -1,9 +1,24 @@
 import SwiftUI
 import AVFoundation
 
-private let teal = Color(red: 0.02, green: 0.51, blue: 0.45)
-private let mint = Color(red: 0.42, green: 0.97, blue: 0.79)
-private let ink = Color(red: 0.035, green: 0.15, blue: 0.16)
+enum Palette {
+    private static func adaptive(_ light: Int, _ dark: Int) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat((hex >> 8) & 255) / 255,
+                           blue: CGFloat(hex & 255) / 255, alpha: 1)
+        })
+    }
+
+    static let canvas = adaptive(0xf5f6fc, 0x111426)
+    static let card = adaptive(0xffffff, 0x1c2138)
+    static let accent = adaptive(0x5043c8, 0xb7b6ff)
+    static let soft = adaptive(0xe8e9ff, 0x303456)
+    static let button = adaptive(0x5747d6, 0x6556da)
+    static let ready = adaptive(0x0c8968, 0x5cdcbc)
+    static let midnight = Color(red: 0.075, green: 0.086, blue: 0.18)
+    static let wave = Color(red: 0.72, green: 0.73, blue: 1)
+}
 
 private struct ActionButton: ButtonStyle {
     @Environment(\.isEnabled) var enabled
@@ -12,7 +27,7 @@ private struct ActionButton: ButtonStyle {
         configuration.label.font(.system(size: 13, weight: .semibold))
             .padding(.horizontal, 15).frame(height: 33)
             .foregroundStyle(primary ? Color.white : Color.primary)
-            .background(primary ? teal : Color.primary.opacity(0.065), in: Capsule())
+            .background(primary ? Palette.button : Palette.soft, in: Capsule())
             .opacity(!enabled ? 0.5 : configuration.isPressed ? 0.65 : 1)
             .contentShape(Capsule())
     }
@@ -23,7 +38,7 @@ private struct Card<Content: View>: View {
     var body: some View {
         VStack(spacing: 0, content: content)
             .padding(.horizontal, 17)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.07)))
     }
 }
@@ -36,41 +51,58 @@ private struct Row<Content: View>: View {
     var body: some View {
         HStack(spacing: 13) {
             Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 22)
-                .foregroundStyle(teal)
+                .foregroundStyle(Palette.accent)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.system(size: 14, weight: .medium))
                 Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             content()
-        }.frame(minHeight: 62)
+        }.frame(minHeight: 58)
     }
 }
 
-private struct SoundArt: View {
+private struct Keycaps: View {
+    let keys: String
     var body: some View {
-        Canvas { ctx, size in
-            for i in 0..<68 {
-                let t = Double(i) / 67
-                let envelope = sin(t * .pi)
-                let height = 3 + (12 + 84 * pow(abs(cos(10 * t)), 2.6)) * envelope * (0.5 + 0.5 * abs(sin(t * 56)))
-                let x = size.width * t
-                let y = size.height * 0.5 + 11 * sin(8 * t) - height / 2
-                let bar = Path(roundedRect: CGRect(x: x, y: y, width: 2.7, height: height), cornerRadius: 1.35)
-                ctx.fill(bar, with: .color(mint.opacity(0.15 + 0.77 * envelope)))
+        HStack(spacing: 4) {
+            ForEach(keys.split(separator: " "), id: \.self) { key in
+                HStack(spacing: 4) {
+                    if key == "Fn" { Image(systemName: "globe").font(.system(size: 11)) }
+                    Text(String(key))
+                }
+                .font(.system(size: 12, weight: .medium))
+                .padding(.horizontal, 8).frame(minWidth: 25, minHeight: 25)
+                .foregroundStyle(Palette.accent)
+                .background(Palette.soft, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.accent.opacity(0.15), lineWidth: 0.7))
             }
-        }.accessibilityHidden(true)
+        }.fixedSize()
     }
 }
 
 struct MainView: View {
     @ObservedObject var app: Dictation
-    @Environment(\.colorScheme) var scheme
     var body: some View {
-        VStack(spacing: 20) {
+        Group {
+            if app.showLanguages {
+                LanguagePicker(app: app)
+            } else {
+                dashboard
+            }
+        }
+        .padding(.horizontal, 22).padding(.top, 34).padding(.bottom, 20)
+        .frame(width: 594, height: 552, alignment: .top)
+        .background(Palette.canvas)
+        .tint(Palette.accent)
+        .ignoresSafeArea()
+    }
+
+    private var dashboard: some View {
+        VStack(spacing: 16) {
             HStack(spacing: 10) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 39, height: 39)
-                Text("TinyScribe").font(.system(size: 21, weight: .semibold, design: .rounded))
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 34, height: 34)
+                Text("TinyScribe").font(.system(size: 19, weight: .semibold, design: .rounded))
                 Spacer()
                 HStack(spacing: 2) {
                     ForEach(Page.allCases, id: \.self) { page in
@@ -79,25 +111,39 @@ struct MainView: View {
                         } label: {
                             Text(page.rawValue).font(.system(size: 13, weight: .medium))
                                 .padding(.horizontal, 13).frame(height: 29)
-                                .foregroundStyle(app.page == page ? .primary : .secondary)
-                                .background(app.page == page ? Color(nsColor: .controlBackgroundColor) : .clear, in: Capsule())
+                                .foregroundStyle(app.page == page ? Palette.accent : Color.secondary)
+                                .background(app.page == page ? Palette.card : .clear, in: Capsule())
                                 .contentShape(Capsule())
                         }.buttonStyle(.plain)
                     }
-                }.padding(3).background(.primary.opacity(0.06), in: Capsule())
+                }.padding(3).background(Palette.soft, in: Capsule())
             }
             switch app.page {
             case .dictate: Home(app: app)
             case .dictionary: DictionaryView(app: app)
-            case .settings: SettingsView(app: app)
+            case .settings: SettingsView(app: app); Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 26).padding(.top, 34).padding(.bottom, 16)
-        .frame(width: 642, height: 586, alignment: .top)
-        .background(scheme == .light ? Color(red: 0.965, green: 0.97, blue: 0.967) : Color(nsColor: .windowBackgroundColor))
-        .tint(teal)
-        .ignoresSafeArea()
+    }
+}
+
+private struct LanguageButton: View {
+    @ObservedObject var app: Dictation
+    var body: some View {
+        Button {
+            app.languageError = ""
+            app.showLanguages = true
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "globe")
+                Text(app.language.name).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 12).frame(height: 29)
+            .foregroundStyle(Palette.accent).background(Palette.soft, in: Capsule())
+            .contentShape(Capsule())
+        }.buttonStyle(.plain).disabled(app.busy).help("Change dictation language")
     }
 }
 
@@ -105,36 +151,30 @@ private struct Home: View {
     @ObservedObject var app: Dictation
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 13) {
-                HStack(spacing: 6) {
-                    Image(systemName: "lock.fill")
-                    Text("ON THIS MAC").tracking(1.15)
-                    Text("·   ENGLISH").tracking(1.15)
-                }.font(.system(size: 10.5, weight: .bold)).foregroundStyle(mint)
-                HStack(spacing: 6) {
-                    Text("Hold").padding(.trailing, 3)
-                    ForEach(app.shortcut.rawValue.split(separator: " "), id: \.self) { key in
-                        HStack(spacing: 6) {
-                            if key == "Fn" { Image(systemName: "globe") }
-                            Text(String(key))
-                        }.font(.system(size: 17, weight: .semibold))
-                            .padding(.horizontal, 9).frame(minWidth: 34, minHeight: 34)
-                            .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.27)))
-                    }
-                    Text("to talk").padding(.leading, 3)
-                }.font(.system(size: 23, weight: .medium, design: .rounded)).accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Hold " + app.shortcut.label + " to talk").help(app.shortcut.label)
-                Text("For hands-free dictation, tap once to start and again to finish.")
-                    .font(.system(size: 13)).foregroundStyle(.white.opacity(0.82))
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 7) {
+                Circle().fill(app.showSetup ? Color.orange : Palette.ready).frame(width: 7, height: 7)
+                Text(app.showSetup ? "Finish setup" : (app.active ? "Listening" : (app.automatic ? "Ready to type" : "Ready to copy")))
+                    .fontWeight(.medium)
+                Spacer()
+                LanguageButton(app: app)
+            }.font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 3)
+            Card {
+                Row(icon: "mic", title: "Hold to talk",
+                    detail: app.automatic ? "Release to insert at the cursor." : "Release to copy, then press ⌘V.") {
+                    Keycaps(keys: app.shortcut.rawValue)
+                }
+                Divider()
+                Row(icon: "lock.open", title: "Hands-free",
+                    detail: app.shortcut == .function ? "Press once, then click ✓ to finish." : "Tap to start. Tap again or click ✓ to finish.") {
+                    Keycaps(keys: app.shortcut == .function ? "Fn Space" : app.shortcut.rawValue)
+                }
             }
-            .padding(.horizontal, 23).frame(maxWidth: .infinity, minHeight: 139, alignment: .leading)
-            .foregroundStyle(.white)
-            .background(alignment: .trailing) { SoundArt().frame(width: 184, height: 105).padding(.trailing, 15).offset(y: -9) }
-            .background(LinearGradient(colors: [ink, Color(red: 0.04, green: 0.24, blue: 0.24)], startPoint: .leading, endPoint: .trailing),
-                        in: RoundedRectangle(cornerRadius: 19))
-            if !app.keyWorks {
+            if app.spaceUnavailable {
+                Button("Fn + Space is unavailable. Check Accessibility or use tap-to-toggle.") {
+                    app.pastePermission()
+                }.buttonStyle(.plain).foregroundStyle(.orange)
+            } else if !app.keyWorks {
                 Button("Shortcut unavailable. Choose another in Settings.") { app.page = .settings }
                     .buttonStyle(.plain).foregroundStyle(.orange)
             }
@@ -142,7 +182,7 @@ private struct Home: View {
                 Card {
                     Row(icon: "mic", title: "Microphone", detail: app.microphoneOK ? "Ready when you press the shortcut." : "Allow TinyScribe to hear you while you dictate.") {
                         if app.microphoneOK {
-                            Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(teal)
+                            Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(Palette.accent)
                         } else {
                             Button(app.micStatus == .notDetermined ? "Allow microphone" : "Open Settings") {
                                 app.microphonePermission()
@@ -152,10 +192,10 @@ private struct Home: View {
                     Divider()
                     Row(icon: app.needsFnAccess ? "globe" : "text.cursor",
                         title: app.needsFnAccess ? "Use Fn in other apps" : "Insert at the cursor",
-                        detail: app.needsFnAccess ? "Enable TinyScribe in Accessibility for global Fn access." :
+                        detail: app.needsFnAccess ? "Enable TinyScribe in Accessibility." :
                             (app.trusted && app.automatic ? "Automatic insertion is ready." : "Allow Accessibility, or use ⌘V to paste manually.")) {
                         if app.trusted && app.automatic {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(teal)
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.accent)
                         } else if !app.automatic && !app.needsFnAccess {
                             Text("Copy only").foregroundStyle(.secondary)
                         } else {
@@ -163,24 +203,16 @@ private struct Home: View {
                         }
                     }
                 }
-            } else {
-                Card {
-                    Row(icon: app.automatic ? "text.cursor" : "doc.on.clipboard",
-                        title: app.automatic ? "Ready to type" : "Ready to copy",
-                        detail: app.automatic ? "Click a text field in another app, then hold and release to insert." : "Dictate in another app, then press ⌘V to paste.") {
-                        Circle().fill(teal).frame(width: 9, height: 9)
-                    }
-                }
             }
             HStack(spacing: 12) {
-                Text("Recents").font(.system(size: 17, weight: .semibold))
+                Text("Recents").font(.system(size: 15, weight: .semibold))
                 if !app.notes.isEmpty {
                     Button("Clear") { app.notes.removeAll() }.buttonStyle(.plain).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if app.microphoneOK {
                     Button {
-                        if app.active { app.stop() } else { app.start(handsFree: true, note: true) }
+                        if app.active { app.stop() } else { app.start(mode: .toggle, note: true) }
                     } label: {
                         Label(app.busy ? "Finish" : "Dictate a note", systemImage: app.busy ? "stop.fill" : "mic.fill")
                     }.buttonStyle(ActionButton()).disabled(app.phase == .finishing)
@@ -188,25 +220,24 @@ private struct Home: View {
             }.frame(height: 33)
             if app.notes.isEmpty {
                 VStack(spacing: 9) {
-                    Image(systemName: "waveform").font(.system(size: 24)).foregroundStyle(teal)
-                    Text("Your last five dictations appear here until you quit.")
+                    Image(systemName: "text.alignleft").font(.system(size: 19)).foregroundStyle(.secondary)
+                    Text("Your last five dictations stay here until you quit.")
                         .font(.system(size: 13)).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 15))
             } else {
                 ScrollView {
-                    VStack(spacing: 9) {
+                    Card {
                         ForEach(app.notes) { note in
-                            Card {
-                                HStack(alignment: .top, spacing: 12) {
-                                    Text(note.date, style: .time).font(.caption).foregroundStyle(.secondary)
-                                    Text(note.text).textSelection(.enabled).lineSpacing(2).frame(maxWidth: .infinity, alignment: .leading)
-                                    Button { app.copy(note) } label: { Image(systemName: "doc.on.doc") }
-                                        .help("Copy dictation").buttonStyle(.plain).disabled(app.busy)
-                                }.padding(.vertical, 14)
-                            }
+                            if note.id != app.notes.first?.id { Divider() }
+                            HStack(alignment: .top, spacing: 12) {
+                                Text(note.date, style: .time).font(.caption).foregroundStyle(.secondary)
+                                Text(note.text).textSelection(.enabled).lineSpacing(2).frame(maxWidth: .infinity, alignment: .leading)
+                                Button { app.copy(note) } label: { Image(systemName: "doc.on.doc") }
+                                    .help("Copy dictation").buttonStyle(.plain).disabled(app.busy)
+                            }.padding(.vertical, 14)
                         }
-                    }
+                    }.padding(1)
                 }
             }
         }
@@ -220,7 +251,7 @@ private struct SettingsView: View {
             Card {
                 Row(icon: "keyboard", title: "Dictation shortcut",
                     detail: app.needsFnAccess ? "Allow Accessibility for Fn outside TinyScribe." :
-                        (app.keyWorks ? app.shortcut.label + "  ·  Esc cancels" : "In use by another app. Try a different shortcut.")) {
+                        (app.keyWorks ? (app.shortcut == .function ? "Fn + Space for hands-free  ·  Esc cancels" : app.shortcut.label + "  ·  Esc cancels") : "In use by another app. Try a different shortcut.")) {
                     if app.needsFnAccess { Button("Allow") { app.pastePermission() } }
                     Picker("Shortcut", selection: $app.shortcut) {
                         ForEach(Shortcut.allCases) { Text($0.rawValue).tag($0) }
@@ -237,20 +268,26 @@ private struct SettingsView: View {
                 }
             }
             Card {
-                Row(icon: "wand.and.stars", title: "Remove fillers", detail: "Clean up “um”, “uh” and “erm” before inserting text.") {
-                    Toggle("Remove fillers", isOn: $app.format.removeFillers).labelsHidden()
+                Row(icon: "wand.and.stars", title: "Remove fillers", detail: app.language.isEnglish ? "Clean up “um”, “uh” and “erm” before inserting text." : "Available for English dictation.") {
+                    Toggle("Remove fillers", isOn: app.language.isEnglish ? $app.format.removeFillers : .constant(false))
+                        .labelsHidden().disabled(!app.language.isEnglish)
                 }
                 Divider()
-                Row(icon: "return", title: "Spoken line breaks", detail: "Say “new line” or “new paragraph” to format text.") {
-                    Toggle("Spoken line breaks", isOn: $app.format.voiceBreaks).labelsHidden()
+                Row(icon: "return", title: "Spoken line breaks", detail: app.language.isEnglish ? "Say “new line” or “new paragraph” to format text." : "Available for English dictation.") {
+                    Toggle("Spoken line breaks", isOn: app.language.isEnglish ? $app.format.voiceBreaks : .constant(false))
+                        .labelsHidden().disabled(!app.language.isEnglish)
                 }
                 Divider()
                 Row(icon: "power", title: "Open at login", detail: app.loginMessage.isEmpty ? "Keep the shortcut ready in the menu bar." : app.loginMessage) {
                     Toggle("Open at login", isOn: Binding(get: { app.login }, set: app.setLogin)).labelsHidden()
                 }
             }
-            Label("TinyASR  ·  English  ·  Runs offline  ·  Audio is never saved", systemImage: "lock.fill")
-                .font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 8)
+            HStack {
+                Label("TinyASR  ·  On-device dictation", systemImage: "lock.fill")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                Spacer()
+                LanguageButton(app: app)
+            }.padding(.horizontal, 3)
         }.toggleStyle(.switch).controlSize(.small).disabled(app.busy)
     }
 }
@@ -264,7 +301,7 @@ private struct DictionaryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             Text("Personal dictionary").font(.system(size: 20, weight: .semibold))
-            Text("Teach TinyScribe names and terms. Enter what you usually get and how it should look. Your dictionary stays on this Mac.")
+            Text("Enter what you hear and how it should be written. Saved on this Mac.")
                 .font(.system(size: 13)).lineSpacing(3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 TextField("Spoken phrase, e.g. tiny scribe", text: $spoken)
@@ -280,7 +317,7 @@ private struct DictionaryView: View {
             Divider()
             if app.format.entries.isEmpty {
                 VStack(spacing: 12) {
-                    Image(systemName: "character.book.closed").font(.system(size: 26)).foregroundStyle(teal)
+                    Image(systemName: "character.book.closed").font(.system(size: 26)).foregroundStyle(Palette.accent)
                     Text("Saved phrases will appear here.").foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {

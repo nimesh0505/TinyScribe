@@ -85,8 +85,8 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
 
 // The model stays warm between consecutive dictations and is released after one minute idle.
 final class Transcriber {
-    private let queue = DispatchQueue(label: "TinyScribe.english", qos: .userInitiated)
-    private var model: EnglishModel?
+    private let queue = DispatchQueue(label: "TinyScribe.recognition", qos: .userInitiated)
+    private var model: SpeechModel?
     private var recognition: Recognition?
     private var generation = 0
     private var lastMeter = 0.0
@@ -94,7 +94,7 @@ final class Transcriber {
     private var update: ((Float, String?) -> Void)?
     private var meter: Float = 0
 
-    func begin(format: Formatting, preview: Bool, update: @escaping (Float, String?) -> Void,
+    func begin(language: SpeechLanguage, format: Formatting, preview: Bool, update: @escaping (Float, String?) -> Void,
                failure: @escaping (String) -> Void) {
         queue.async { [self] in
             generation += 1
@@ -103,10 +103,12 @@ final class Transcriber {
             self.failure = failure
             self.update = update
             do {
-                guard let resources = Bundle.main.resourceURL else { throw DictationError("Missing model files.") }
-                let current = try model ?? EnglishModel(resources: resources)
+                let library = ModelLibrary.standard
+                if model?.pack != language.pack { model = nil }
+                let current = try model ?? SpeechModel(resources: library.resources, pack: language.pack,
+                                                        fileURL: library.location(language.pack))
                 model = current
-                recognition = try Recognition(model: current, vocabulary: format.vocabulary, preview: preview)
+                recognition = try Recognition(model: current, vocabulary: format.vocabulary, preview: preview, language: language)
             } catch { failure(error.localizedDescription) }
         }
     }

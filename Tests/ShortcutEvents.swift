@@ -37,10 +37,79 @@ struct ShortcutEvents {
         print("Fn gesture tests passed for taps, holds, modifier combinations, and key chords.")
     }
 
+    // Send events to the app's callback only, never to the macOS session.
+    static func exerciseHandsFree() {
+        let handler = FunctionKey(localOnly: true)
+        var actions: [FunctionPress.Action] = []
+        handler.onAction = { actions.append($0) }
+        func settle(_ delay: Double = 0.02) {
+            RunLoop.main.run(until: Date().addingTimeInterval(delay))
+        }
+        @discardableResult
+        func event(_ type: CGEventType, _ key: Int, _ flags: CGEventFlags, repeatKey: Bool = false) -> Bool {
+            let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: type != .keyUp)!
+            e.type = type
+            e.flags = flags
+            e.setIntegerValueField(.keyboardEventKeycode, value: Int64(key))
+            e.setIntegerValueField(.keyboardEventAutorepeat, value: repeatKey ? 1 : 0)
+            return handler.handle(type, e)
+        }
+        // Model an authorization arriving while busy. A missing tap must be retried
+        // even if the permission itself no longer changes.
+        precondition(!handler.needsRegistration(trusted: false, busy: false))
+        precondition(!handler.needsRegistration(trusted: true, busy: true))
+        precondition(handler.needsRegistration(trusted: true, busy: false))
+        precondition(handler.needsRegistration(trusted: true, busy: false))
+        let fn = CGEventFlags.maskSecondaryFn
+        precondition(!event(.keyDown, kVK_Space, []))
+        precondition(!event(.keyUp, kVK_Space, []))
+        precondition(!event(.keyDown, kVK_Space, [.maskCommand, fn]))
+        precondition(!event(.keyDown, kVK_Space, [.maskShift, fn]))
+        precondition(!event(.keyDown, kVK_Delete, fn))
+        precondition(!event(.keyDown, kVK_Space, fn, repeatKey: true))
+        // Space without modifier flags between a physical Fn-down and Fn-up.
+        event(.flagsChanged, kVK_Function, fn)
+        precondition(!handler.needsRegistration(trusted: true, busy: false))
+        precondition(event(.keyDown, kVK_Space, []))
+        precondition(!handler.needsRegistration(trusted: true, busy: false))
+        event(.flagsChanged, kVK_Function, [])
+        precondition(event(.keyUp, kVK_Space, []))
+        settle(0.15)
+        precondition(actions == [.handsFree])
+        precondition(handler.needsRegistration(trusted: true, busy: false))
+        print("Fn + Space passed permission recovery, deferred registration and missing Space modifier flags.")
+        actions = []
+        // Quick chord, releasing Fn before Space should swallow Space, including auto-repeat.
+        event(.flagsChanged, kVK_Function, fn)
+        precondition(event(.keyDown, kVK_Space, fn))
+        event(.flagsChanged, kVK_Function, [])
+        precondition(event(.keyDown, kVK_Space, [], repeatKey: true))
+        precondition(event(.keyUp, kVK_Space, []))
+        settle(0.15)
+        precondition(actions == [.handsFree], "Quick Fn + Space should start just once")
+        precondition(!event(.keyDown, kVK_Space, []))
+        precondition(!event(.keyUp, kVK_Space, []))
+        // While holding Fn, lock that recording in place, releasing Space first.
+        actions = []
+        event(.flagsChanged, kVK_Function, fn)
+        settle(0.16)
+        precondition(actions == [.begin])
+        precondition(event(.keyDown, kVK_Space, fn))
+        precondition(event(.keyUp, kVK_Space, fn))
+        event(.flagsChanged, kVK_Function, [])
+        settle()
+        precondition(actions == [.begin, .handsFree], "Lock must not stop or restart the recording")
+        precondition(!RecordingMode.untilCheckmark.reachedLimit(seconds: 600))
+        precondition(RecordingMode.hold.reachedLimit(seconds: 300))
+        precondition(RecordingMode.toggle.reachedLimit(seconds: 300))
+        print("Fn + Space passed quick chord, hold to lock, both release orders, repeats, plain Space and duration checks.")
+    }
+
     static func main() {
         NSApplication.shared.setActivationPolicy(.accessory)
         exerciseFn()
-        let keys = Shortcuts()
+        exerciseHandsFree()
+        let keys = Shortcuts(function: FunctionKey(localOnly: true))
         var actions: [FunctionPress.Action] = []
         keys.function.onAction = { actions.append($0) }
         func sendFn(_ down: Bool, _ time: Double) {
@@ -48,6 +117,7 @@ struct ShortcutEvents {
                 timestamp: time, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
                 isARepeat: false, keyCode: UInt16(kVK_Function))!
             NSApp.sendEvent(event)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
         precondition(keys.register(.function))
         sendFn(true, 1)

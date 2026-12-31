@@ -25,28 +25,32 @@ struct PreviewTests {
         let state = Dictation()
         state.trusted = false
         state.micStatus = .notDetermined
-        try capture(MainView(app: state), name: "setup", width: 642, height: 586)
+        try capture(MainView(app: state), name: "setup", width: 594, height: 552)
         state.trusted = true
         state.micStatus = .authorized
         state.notes = [
             Note(text: "Could we move the design review to Thursday? I'll send the updated mockups this afternoon."),
             Note(text: "The TinyScribe notes are in GitHub.\n\nPlease check the setup steps before the demo.")
         ]
-        try capture(MainView(app: state), name: "ready", width: 642, height: 586, dark: true)
+        try capture(MainView(app: state), name: "ready", width: 594, height: 552, dark: true)
+        state.showLanguages = true
+        try capture(MainView(app: state), name: "languages", width: 594, height: 552)
+        try capture(MainView(app: state), name: "languages-dark", width: 594, height: 552, dark: true)
+        state.showLanguages = false
         state.page = .settings
-        try capture(MainView(app: state), name: "settings", width: 642, height: 586)
+        try capture(MainView(app: state), name: "settings", width: 594, height: 552)
         state.format.entries = [
             DictionaryEntry(spoken: "tiny scribe", written: "TinyScribe"),
             DictionaryEntry(spoken: "git hub", written: "GitHub"),
             DictionaryEntry(spoken: "swift you eye", written: "SwiftUI")
         ]
         state.page = .dictionary
-        try capture(MainView(app: state), name: "dictionary", width: 642, height: 586)
+        try capture(MainView(app: state), name: "dictionary", width: 594, height: 552)
         state.phase = .recording
-        state.handsFree = true
+        state.mode = .untilCheckmark
         state.elapsed = 14
         state.partial = "Could we move the design review to Thursday?"
-        state.levels = (0..<19).map { abs(sin(Float($0) * 0.77) * cos(Float($0) * 0.18)) }
-        try capture(VStack(spacing: 7) { Caption(app: state); RecordingBar(app: state) }, name: "hud", width: 460, height: 148)
+        state.levels = (0..<13).map { abs(sin(Float($0) * 0.77) * cos(Float($0) * 0.18)) }
+        try capture(VStack(spacing: 5) { Caption(app: state); RecordingBar(app: state) }, name: "hud", width: 368, height: 80)
     }
 }

@@ -66,7 +66,7 @@ struct Destination {
         return true
     }
 
-    func deliver(_ text: String, automatic: Bool, completion: @escaping (String?) -> Void) {
+    func deliver(_ text: String, automatic: Bool, wordSpacing: Bool = true, completion: @escaping (String?) -> Void) {
         let current = Destination()
         guard !current.secure else { completion("Protected field · Nothing pasted"); return }
         guard automatic, AXIsProcessTrusted(), CGPreflightPostEventAccess(), matches(current) else {
@@ -79,7 +79,7 @@ struct Destination {
 
         // A successful AXSelectedText write can leave a web editor's document unchanged.
         // Use the editor's real Paste command once, including for nested Electron webviews.
-        PasteTransaction.send(current.spaced(text), stillFocused: {
+        PasteTransaction.send(wordSpacing ? current.spaced(text) : text, stillFocused: {
             let latest = Destination()
             return !latest.secure && current.matches(latest) && AXIsProcessTrusted()
                 && NSWorkspace.shared.frontmostApplication?.processIdentifier == current.pid

@@ -11,6 +11,10 @@ struct Formatting {
     var voiceBreaks = true
     var entries: [DictionaryEntry] = []
 
+    func forLanguage(_ language: SpeechLanguage) -> Formatting {
+        language.isEnglish ? self : Formatting(removeFillers: false, voiceBreaks: false, entries: entries)
+    }
+
     var vocabulary: String {
         String(entries.map(\.written).joined(separator: ", ").prefix(2000))
     }

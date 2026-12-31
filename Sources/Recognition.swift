@@ -18,13 +18,16 @@ private struct Event: Decodable {
 }
 
 // Use a single serial queue for the model and its sessions. TinyASR owns all returned strings.
-final class EnglishModel {
+final class SpeechModel {
     fileprivate let handle: OpaquePointer
 
-    init(resources: URL) throws {
+    let pack: ModelPack
+
+    init(resources: URL, pack: ModelPack = SpeechLanguage.english.pack, fileURL: URL? = nil) throws {
+        self.pack = pack
         var error = [CChar](repeating: 0, count: 512)
         func path(_ file: String) -> String { resources.appendingPathComponent(file).path }
-        guard let handle = tinyasr_load_file(path("en-ru-uk.tzf"), path("silero_vad.onnx"), &error, error.count) else {
+        guard let handle = tinyasr_load_file(fileURL?.path ?? path(pack.file), path("silero_vad.onnx"), &error, error.count) else {
             throw DictationError("Cannot load TinyASR. " + String(cString: error))
         }
         guard tinyasr_set_para_file(handle, path("tinypar.tpar"), &error, error.count) == 1 else {
@@ -39,7 +42,7 @@ final class EnglishModel {
 }
 
 final class Recognition {
-    private let model: EnglishModel
+    private let model: SpeechModel
     private let session: OpaquePointer?
     private let file: OpaquePointer
     private var finalText = ""
@@ -49,14 +52,21 @@ final class Recognition {
     private let decoder = JSONDecoder()
     private var peak: Float = 0
 
-    init(model: EnglishModel, vocabulary: String, preview: Bool = true) throws {
+    init(model: SpeechModel, vocabulary: String, preview: Bool = true,
+         language: SpeechLanguage = .english) throws {
+        guard model.pack == language.pack else { throw DictationError("Wrong pack for " + language.name) }
         self.model = model
         var error = [CChar](repeating: 0, count: 512)
-        guard let file = tinyasr_file_new(model.handle, "en", 4, &error, error.count) else {
-            throw DictationError("Cannot start English dictation. " + String(cString: error))
+        guard let file = tinyasr_file_new(model.handle, language.id, 4, &error, error.count) else {
+            throw DictationError("Cannot start \(language.name) dictation. " + String(cString: error))
+        }
+        let live = preview ? tinyasr_session_new(model.handle, language.id, nil, 1, 1, &error, error.count) : nil
+        if preview && live == nil {
+            tinyasr_file_free(file)
+            throw DictationError("Cannot start live preview. " + String(cString: error))
         }
         self.file = file
-        session = preview ? tinyasr_session_new(model.handle, "en", nil, 1, 1, &error, error.count) : nil
+        session = live
         if !vocabulary.isEmpty {
             tinyasr_file_set_context(file, vocabulary, nil, nil, 0)
             if let session { tinyasr_session_set_context(session, vocabulary, nil, nil, 0) }

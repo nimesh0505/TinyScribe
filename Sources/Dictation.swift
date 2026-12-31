@@ -13,9 +13,22 @@ struct Note: Identifiable {
 
 final class Dictation: ObservableObject {
     @Published var page = Page.dictate
-    @Published var phase = Phase.idle
-    @Published var handsFree = false
-    @Published var levels = [Float](repeating: 0, count: 19)
+    @Published var showLanguages = false
+    @Published private(set) var language = ModelLibrary.standard.preferred(UserDefaults.standard.string(forKey: "dictationLanguage"))
+    @Published private(set) var installedPacks = ModelLibrary.standard.installed.union([SpeechLanguage.english.pack])
+    @Published private(set) var downloading: SpeechLanguage?
+    @Published private(set) var packProgress: Double = 0
+    @Published var languageError = ""
+    private var downloadTask: Task<Void, Never>?
+    @Published var phase = Phase.idle {
+        didSet {
+            if phase == .idle && oldValue != .idle { refreshFunctionKey() }
+        }
+    }
+    @Published var mode = RecordingMode.hold
+    var handsFree: Bool { mode != .hold }
+    @Published private(set) var spaceUnavailable = false
+    @Published var levels = [Float](repeating: 0, count: 13)
     @Published var elapsed = 0
     @Published var partial = ""
     @Published var message = ""
@@ -29,7 +42,7 @@ final class Dictation: ObservableObject {
         didSet {
             press = PressGesture()
             defaults.set(shortcut.rawValue, forKey: "shortcut")
-            keyWorks = keys.register(shortcut)
+            installShortcut()
         }
     }
     @Published var automatic: Bool { didSet { defaults.set(automatic, forKey: "automatic") } }
@@ -81,14 +94,75 @@ final class Dictation: ObservableObject {
     var showSetup: Bool { !microphoneOK || (automatic && !trusted) || needsFnAccess }
     var duration: String { String(format: "%d:%02d", elapsed / 60, elapsed % 60) }
 
+    func chooseLanguage(_ choice: SpeechLanguage) {
+        guard !busy, downloading == nil else { return }
+        languageError = ""
+        let library = ModelLibrary.standard
+        if library.available(choice.pack) {
+            activate(choice)
+            return
+        }
+        guard !choice.pack.bundled else {
+            languageError = "Built-in model missing. Reinstall TinyScribe."
+            return
+        }
+        downloading = choice
+        packProgress = 0
+        downloadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.installedPacks = library.installed
+                self.downloading = nil
+                self.downloadTask = nil
+            }
+            do {
+                try await library.download(choice) { [weak self] fraction in
+                    Task { @MainActor in
+                        if self?.downloading == choice { self?.packProgress = fraction }
+                    }
+                }
+                try Task.checkCancellation()
+                self.activate(choice)
+            } catch {
+                if !Task.isCancelled { self.languageError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func activate(_ choice: SpeechLanguage) {
+        language = choice
+        defaults.set(choice.id, forKey: "dictationLanguage")
+        showLanguages = false
+        updateIcon(false)
+    }
+
+    func cancelDownload() { downloadTask?.cancel() }
+
+    func removePack(_ pack: ModelPack) {
+        guard !busy, downloading == nil, language.pack != pack else { return }
+        languageError = ""
+        do { try ModelLibrary.standard.remove(pack) }
+        catch { languageError = error.localizedDescription }
+        installedPacks = ModelLibrary.standard.installed
+    }
+
+    private func installShortcut() {
+        keyWorks = keys.register(shortcut)
+        spaceUnavailable = shortcut == .function && trusted && !keys.function.supportsGlobalSpace
+    }
+
     func registerShortcut() {
         keys.function.active = { [weak self] in self?.active ?? false }
         keys.function.onAction = { [weak self] action in
             guard let self else { return }
+            if self.active && self.mode == .untilCheckmark { return }
             switch action {
-            case .begin: self.start(handsFree: false)
-            case .lock: if self.active { self.handsFree = true }
-            case .toggle: if !self.busy { self.start(handsFree: true) }
+            case .handsFree:
+                if self.active { self.mode = .untilCheckmark }
+                else if !self.busy { self.start(mode: .untilCheckmark) }
+            case .begin: self.start(mode: .hold)
+            case .lock: if self.active { self.mode = .toggle }
+            case .toggle: if !self.busy { self.start(mode: .toggle) }
             case .finish: if self.active { self.stop() }
             case .cancel: if self.active && !self.handsFree { self.stop(cancel: true) }
             }
@@ -103,23 +177,34 @@ final class Dictation: ObservableObject {
             let action = pressed ? self.press.down(active: self.active, now: now)
                                  : self.press.up(active: self.active, now: now)
             switch action {
-            case .start: self.start(handsFree: false)
+            case .start: self.start(mode: .hold)
             case .stop: self.stop()
-            case .lock: self.handsFree = true
+            case .lock: self.mode = .toggle
             case .ignore: break
             }
         }
-        keyWorks = keys.register(shortcut)
+        installShortcut()
+    }
+
+    var waitingForFunctionKey: Bool {
+        shortcut == .function && (!trusted || !keys.function.supportsGlobalSpace)
+    }
+
+    func refreshFunctionKey() {
+        let access = AXIsProcessTrusted()
+        if trusted != access { trusted = access }
+        guard shortcut == .function else { return }
+        if keys.function.needsRegistration(trusted: access, busy: busy) {
+            installShortcut()
+        }
+        let missing = access && !keys.function.supportsGlobalSpace
+        if spaceUnavailable != missing { spaceUnavailable = missing }
     }
 
     func refreshPermissions() {
         let status = AVCaptureDevice.authorizationStatus(for: .audio)
         if micStatus != status { micStatus = status }
-        let access = AXIsProcessTrusted()
-        if trusted != access {
-            trusted = access
-            if shortcut == .function && !busy { keyWorks = keys.register(shortcut) }
-        }
+        refreshFunctionKey()
         let enabled = SMAppService.mainApp.status == .enabled
         if enabled != login { login = enabled }
     }
@@ -155,8 +240,9 @@ final class Dictation: ObservableObject {
         refreshPermissions()
     }
 
-    func start(handsFree: Bool, note: Bool = false) {
-        guard !busy else { return }
+    func start(mode: RecordingMode, note: Bool = false) {
+        guard !busy, downloading == nil else { return }
+        showLanguages = false
         refreshPermissions()
         guard microphoneOK else {
             page = .dictate
@@ -168,16 +254,16 @@ final class Dictation: ObservableObject {
         guard !target.secure else { toast("Protected field · Dictation paused"); return }
         let token = UUID()
         recordingID = token
-        capturedFormat = format
+        capturedFormat = format.forLanguage(language)
         destination = target
         localNote = note || target.isSelf
-        self.handsFree = handsFree
+        self.mode = mode
         partial = ""
         problem = nil
         message = ""
         cancelled = false
         elapsed = 0
-        levels = [Float](repeating: 0, count: 19)
+        levels = [Float](repeating: 0, count: 13)
         phase = .starting
         updateIcon(true)
         keys.setCancelKey(true)
@@ -190,7 +276,7 @@ final class Dictation: ObservableObject {
                 self.stop()
             }
         }
-        transcriber.begin(format: capturedFormat, preview: preview, update: { [weak self] level, preview in
+        transcriber.begin(language: language, format: capturedFormat, preview: preview, update: { [weak self] level, preview in
             DispatchQueue.main.async {
                 guard let self, self.recordingID == token, self.active else { return }
                 self.lastBuffer = Date()
@@ -211,7 +297,7 @@ final class Dictation: ObservableObject {
                 self.stop()
             } else if self.phase == .recording {
                 self.elapsed = Int(-self.started.timeIntervalSinceNow)
-                if self.elapsed >= 300 { self.stop() }
+                if self.mode.reachedLimit(seconds: self.elapsed) { self.stop() }
             }
         }
         if let timer { RunLoop.main.add(timer, forMode: .common) }
@@ -256,7 +342,7 @@ final class Dictation: ObservableObject {
                 toast("Added to Recents")
             } else if let target {
                 phase = .finishing
-                target.deliver(text, automatic: automatic) { [weak self] message in
+                target.deliver(text, automatic: automatic, wordSpacing: language.usesWordSpaces) { [weak self] message in
                     guard let self else { return }
                     self.phase = .idle
                     if let message { self.toast(message, delay: 3) }

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 if [[ ! -d .build/TinyScribe.app ]]; then ./build.sh; fi
 mkdir -p .build/test
 swiftc -O -target arm64-apple-macosx14.0 -import-objc-header .build/tinyasr/include/tinyasr.h \
-    Sources/{Recognition,Formatting,FunctionKey,Shortcuts,Microphone}.swift Tests/Engine.swift \
+    Sources/{Recognition,Formatting,FunctionKey,LanguageCatalog,ModelLibrary,Shortcuts,Microphone}.swift Tests/Engine.swift \
     .build/tinyasr/target/release/libtinyasr.a -o .build/test/engine
 for voice in Samantha Aman Daniel; do
     if [[ ! -s ".build/test/$voice.aiff" ]]; then

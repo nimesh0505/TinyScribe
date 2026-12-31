@@ -14,6 +14,8 @@ struct EngineTests {
             .init(spoken: "swift", written: "Swift"),
             .init(spoken: "my price", written: "$5")])
         try check(format.apply("Um, test tiny scribe. New paragraph. I use swift.") == "Test TinyScribe.\n\nI use Swift.", "paragraph")
+        let portuguese = format.forLanguage(SpeechLanguage.all.first { $0.id == "pt" }!)
+        try check(portuguese.apply("Um teste tiny scribe, new line.") == "Um teste TinyScribe, new line.", "Keep Portuguese words and dictionary")
         try check(format.apply("Uh, um. ") == "", "only fillers")
         try check(format.apply("My price, new line. Uh-oh! Swiftly.") == "$5\nUh-oh! Swiftly.", "literal replacement")
         try check(format.apply("Umami, uranium, and human.") == "Umami, uranium, and human.", "partial words")
@@ -52,9 +54,9 @@ struct EngineTests {
         return result
     }
 
-    static func recognize(_ samples: [Float], with model: EnglishModel, preview: Bool) throws -> String {
+    static func recognize(_ samples: [Float], with model: SpeechModel, preview: Bool, language: SpeechLanguage = .english) throws -> String {
         let start = Date()
-        let engine = try Recognition(model: model, vocabulary: "TinyScribe", preview: preview)
+        let engine = try Recognition(model: model, vocabulary: "TinyScribe", preview: preview, language: language)
         var previews = 0
         for index in stride(from: 0, to: samples.count, by: 512) {
             if let text = try engine.push(Array(samples[index..<min(index+512, samples.count)])), !text.isEmpty { previews += 1 }
@@ -66,10 +68,57 @@ struct EngineTests {
         return text
     }
 
+    static func languages(resources: URL, network: Bool) async throws {
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let library = ModelLibrary(resources: resources, directory: cache)
+        let choices = SpeechLanguage.all
+        try check(choices.count == 94 && Set(choices.map(\.id)).count == 94, "Unique decoder choices")
+        try check(Set(choices.map(\.pack)).count == 37, "Distinct language packs")
+        try check(library.installed.count == 1 && library.preferred(nil).id == "en", "Default language")
+        try check(library.preferred("ru").id == "ru" && library.preferred("uk").id == "uk", "Bundled languages")
+        try check(library.preferred("hi").isEnglish, "Missing pack should fall back")
+        try check(choices.contains { $0.id == "hi" && $0.matches("हिन्दी") } ||
+                  choices.contains { $0.id == "hi" && $0.matches("हिंदी") }, "Native language search")
+        let bad = cache.appendingPathComponent("bad.gz")
+        try Data("incomplete".utf8).write(to: bad)
+        let hindi = choices.first { $0.id == "hi" }!
+        var refused = false
+        do { try library.install(bad, language: hindi) } catch { refused = true }
+        try check(refused && !library.available(hindi.pack), "Reject truncated model")
+        for lang in choices where lang.pack.bundled {
+            let model = try SpeechModel(resources: resources)
+            _ = try Recognition(model: model, vocabulary: "", language: lang)
+        }
+        print("Passed catalog, native search, built-in languages, missing and damaged pack checks.")
+        guard network else { return }
+        let examples = [("hi", "Hindi"), ("es", "Spanish"), ("zh-Hans", "Chinese")]
+        for (id, name) in examples {
+            let lang = choices.first { $0.id == id }!
+            print("Testing download and installation of", name)
+            try await library.download(lang) { _ in }
+            let pack = lang.pack
+            let model = try SpeechModel(resources: resources, pack: pack, fileURL: library.location(pack))
+            for variant in choices where variant.pack == pack {
+                try check(library.preferred(variant.id) == variant, "Pack sharing")
+                _ = try Recognition(model: model, vocabulary: "", language: variant)
+            }
+            let input = try await readFixture(".build/test/" + name + ".aiff")
+            let result = try recognize(input, with: model, preview: true, language: lang)
+            try check(!result.isEmpty, "Expected " + name + " text")
+            try library.remove(pack)
+            try check(!library.available(pack), "Pack cleanup")
+        }
+    }
+
     static func run() async throws {
         try testFormatting()
         try testShortcut()
-        let model = try EnglishModel(resources: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let resources = URL(fileURLWithPath: CommandLine.arguments[1])
+        try await languages(resources: resources, network: CommandLine.arguments.contains("--languages"))
+        if CommandLine.arguments.contains("--languages") { return }
+        let model = try SpeechModel(resources: resources)
         let silence = try Recognition(model: model, vocabulary: "")
         try silence.push([Float](repeating: 0, count: 32_000))
         try check(try silence.finish().isEmpty, "silence")

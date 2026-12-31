@@ -55,14 +55,15 @@ struct PressGesture {
 
 // Carbon shortcuts handle combinations and Escape. Fn alone arrives as a modifier change.
 final class Shortcuts {
-    let function = FunctionKey()
+    let function: FunctionKey
     private var handler: EventHandlerRef?
     private var key: EventHotKeyRef?
     private var escape: EventHotKeyRef?
     private static let signature: OSType = 0x54534352
     var onEvent: ((Bool, Bool) -> Void)?
 
-    init() {
+    init(function: FunctionKey = FunctionKey()) {
+        self.function = function
         var types = [kEventHotKeyPressed, kEventHotKeyReleased].map {
             EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
         }
