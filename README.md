@@ -60,7 +60,7 @@ ditto .build/TinyScribe.app "$HOME/Applications/TinyScribe.app"
 open "$HOME/Applications/TinyScribe.app"
 ```
 
-To update, quit the running copy first. Replace it with the newly built bundle. macOS may ask for permissions again because each build is ad-hoc signed.
+To update, quit the running copy first. Replace it with the newly built bundle. macOS may ask for permissions again because each build is ad-hoc signed. If TinyScribe asks for Accessibility even though its switch is on, use **+** in the Accessibility list and select the installed app again. Check for **Ready to type** in TinyScribe.
 
 ### First launch
 
@@ -93,8 +93,8 @@ TinyScribe uses [TinyASR’s INT4 Zipformer](https://github.com/dkaraush/tinyasr
 
 - Audio is processed in memory. TinyScribe does not save recordings or send them to a server. The model loads on demand and is released after a minute of inactivity.
 - **Recents** holds up to five transcripts in memory. **Clear** or quit to remove them. Settings and dictionary entries persist in macOS preferences.
-- In compatible editors, TinyScribe can insert at the selection and inspect the preceding character for spacing. It avoids automatic insertion when it detects a protected field or a change of target.
-- If direct insertion is unavailable, TinyScribe can use the clipboard and send Paste. It restores the previous clipboard after about 0.8 seconds if nothing else has changed it. Some editors and protected clipboard items prevent this fallback.
+- TinyScribe checks the focused field and can inspect the preceding character for spacing. It avoids automatic insertion when it detects a protected field or a change of target.
+- For automatic insertion, TinyScribe uses the macOS clipboard and sends **⌘V** to the focused editor. It restores the previous clipboard after about 1.5 seconds if nothing else has changed it. Protected or oversized clipboard items can prevent pasting. If no app requests the text, TinyScribe shows a message. A clipboard manager can also read the text, so a read cannot guarantee the editor accepted it.
 - Manual paste mode leaves text on the clipboard. Clipboard managers and Universal Clipboard can retain or sync copied text independently of TinyScribe.
 
 ## Tests
@@ -104,6 +104,6 @@ Scripts/test.sh
 Scripts/preview.sh
 ```
 
-The tests use macOS synthetic speech to exercise audio conversion, silence handling, live previews and final recognition. They also cover text formatting and simulated shortcut events. An optional [recorded English sample](https://github.com/ggml-org/whisper.cpp/blob/master/samples/jfk.wav) runs when saved as `.build/test/english-speech.wav`. The preview script renders the SwiftUI views with sample data in `.build/`.
+The tests use macOS synthetic speech to exercise audio conversion, silence handling, live previews and final recognition. They also cover text formatting, simulated shortcut events, and paste handling in a native text view using a separate test clipboard. An optional [recorded English sample](https://github.com/ggml-org/whisper.cpp/blob/master/samples/jfk.wav) runs when saved as `.build/test/english-speech.wav`. The preview script renders the SwiftUI views with sample data in `.build/`.
 
 The automated checks do not exercise a physical microphone, the global Fn key in another app or insertion into third-party editors. Those checks require a Mac with the corresponding permissions enabled.

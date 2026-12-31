@@ -255,8 +255,13 @@ final class Dictation: ObservableObject {
                 page = .dictate
                 toast("Added to Recents")
             } else if let target {
-                let status = target.deliver(text, automatic: automatic)
-                toast(status, delay: status == "Inserted" || status == "Paste sent" ? 0.75 : 2.5)
+                phase = .finishing
+                target.deliver(text, automatic: automatic) { [weak self] message in
+                    guard let self else { return }
+                    self.phase = .idle
+                    if let message { self.toast(message, delay: 3) }
+                    else { self.hideOverlay() }
+                }
             }
         } catch { toast(error.localizedDescription, delay: 4) }
     }

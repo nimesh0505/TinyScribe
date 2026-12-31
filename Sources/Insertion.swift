@@ -8,13 +8,14 @@ struct Destination {
     private let window: AXUIElement?
 
     init() {
-        pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        element = Self.focused(kAXFocusedUIElementAttribute)
-        window = Self.focused(kAXFocusedWindowAttribute)
+        let process = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        pid = process
+        element = Self.focused(kAXFocusedUIElementAttribute, pid: process)
+        window = Self.focused(kAXFocusedWindowAttribute, pid: process)
     }
 
-    private static func focused(_ name: String) -> AXUIElement? {
-        guard AXIsProcessTrusted(), let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+    private static func focused(_ name: String, pid: pid_t?) -> AXUIElement? {
+        guard AXIsProcessTrusted(), let pid else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.12)
         var value: CFTypeRef?
@@ -58,51 +59,141 @@ struct Destination {
         return character.isLetter || character.isNumber || ".,!?:;)".contains(character) ? " " + text : text
     }
 
-    func deliver(_ text: String, automatic: Bool) -> String {
+    private func matches(_ other: Destination) -> Bool {
+        guard let pid, !isSelf, pid == other.pid else { return false }
+        if let window, (other.window.map { CFEqual(window, $0) } != true) { return false }
+        if let element, (other.element.map { CFEqual(element, $0) } != true) { return false }
+        return true
+    }
+
+    func deliver(_ text: String, automatic: Bool, completion: @escaping (String?) -> Void) {
         let current = Destination()
-        guard !current.secure else { return "Protected field · Nothing pasted" }
-        guard automatic, AXIsProcessTrusted(), let pid, !isSelf, pid == current.pid,
-              (window == nil || window == current.window), (element == nil || element == current.element) else {
-            return Self.copy(text) ? "Copied · Press ⌘V to paste" : "Clipboard unavailable"
+        guard !current.secure else { completion("Protected field · Nothing pasted"); return }
+        guard automatic, AXIsProcessTrusted(), CGPreflightPostEventAccess(), matches(current) else {
+            let hint = !automatic ? "Copied · Press ⌘V to paste" :
+                (!AXIsProcessTrusted() || !CGPreflightPostEventAccess() ?
+                 "Allow Accessibility · Press ⌘V to paste" : "Focus changed · Press ⌘V to paste")
+            completion(Self.copy(text) ? hint : "Clipboard unavailable")
+            return
         }
 
-        let insertion = current.spaced(text)
-        // Prefer direct insertion in native editors. Never replace a field's whole value.
-        if let field = current.element {
-            var canSet = DarwinBoolean(false)
-            let selectedText = kAXSelectedTextAttribute as CFString
-            if AXUIElementIsAttributeSettable(field, selectedText, &canSet) == .success, canSet.boolValue {
-                let result = AXUIElementSetAttributeValue(field, selectedText, insertion as CFString)
-                if result == .success { return "Inserted" }
-                if result == .cannotComplete { return "Check your text field" }
-            }
-        }
+        // A successful AXSelectedText write can leave a web editor's document unchanged.
+        // Use the editor's real Paste command once, including for nested Electron webviews.
+        PasteTransaction.send(current.spaced(text), stillFocused: {
+            let latest = Destination()
+            return !latest.secure && current.matches(latest) && AXIsProcessTrusted()
+                && NSWorkspace.shared.frontmostApplication?.processIdentifier == current.pid
+        }, post: Self.postPaste, completion: completion)
+    }
 
-        // Web editors and terminals generally need a regular Paste event.
-        let board = NSPasteboard.general
-        let before = board.changeCount
-        guard let saved = Self.snapshot(board), before == board.changeCount else {
-            return "Clipboard in use · Check Recents"
-        }
-        guard let source = CGEventSource(stateID: .privateState),
+    private static func postPaste() -> Bool {
+        guard CGPreflightPostEventAccess(),
+              let source = CGEventSource(stateID: .combinedSessionState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else {
-            return Self.copy(text) ? "Copied · Press ⌘V to paste" : "Clipboard unavailable"
-        }
-        guard pid == NSWorkspace.shared.frontmostApplication?.processIdentifier, Self.copy(insertion) else {
-            return "Focus changed · Check Recents"
-        }
-        let written = board.changeCount
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
+        else { return false }
         for event in [down, up] {
             event.flags = .maskCommand
-            event.postToPid(pid)
+            event.post(tap: .cghidEventTap)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            guard board.changeCount == written else { return }
-            board.clearContents()
-            if !saved.isEmpty { board.writeObjects(saved) }
+        return true
+    }
+}
+
+// Supply text on demand. If nobody requests it, report that instead of claiming insertion.
+// A clipboard manager may also request text, so a read is not proof that the editor accepted it.
+final class PasteTransaction: NSObject, NSPasteboardItemDataProvider {
+    private let text: String
+    private let board: NSPasteboard
+    private let saved: [NSPasteboardItem]
+    private var written = -1
+    private var sent = false
+    private var requested = false
+    private var completion: ((String?) -> Void)?
+    private static var pending: PasteTransaction?
+
+    private init(text: String, board: NSPasteboard, saved: [NSPasteboardItem],
+                 completion: @escaping (String?) -> Void) {
+        self.text = text
+        self.board = board
+        self.saved = saved
+        self.completion = completion
+    }
+
+    static func send(_ text: String, board: NSPasteboard = .general,
+                     stillFocused: @escaping () -> Bool, post: @escaping () -> Bool,
+                     completion: @escaping (String?) -> Void) {
+        if let previous = pending {
+            previous.restore()
+            previous.finish("Paste interrupted · Check Recents")
         }
-        return "Paste sent"
+        let before = board.changeCount
+        guard let saved = snapshot(board), before == board.changeCount else {
+            completion("Clipboard in use · Check Recents")
+            return
+        }
+        guard stillFocused() else { completion("Focus changed · Check Recents"); return }
+        let task = PasteTransaction(text: text, board: board, saved: saved, completion: completion)
+        let item = NSPasteboardItem()
+        guard item.setDataProvider(task, forTypes: [.string]), before == board.changeCount else {
+            completion("Clipboard unavailable · Check Recents")
+            return
+        }
+        pending = task
+        board.clearContents()
+        let ok = board.writeObjects([item])
+        task.written = board.changeCount
+        guard ok else {
+            task.restore()
+            task.finish("Clipboard unavailable · Check Recents")
+            return
+        }
+
+        // Allow the Fn release and the pasteboard change to reach the foreground app first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+            guard pending === task else { return }
+            guard stillFocused(), task.written == board.changeCount else {
+                task.restore()
+                task.finish("Focus or clipboard changed · Check Recents")
+                return
+            }
+            task.sent = true
+            guard post() else {
+                task.restore()
+                task.finish("Paste unavailable · Check Recents")
+                return
+            }
+            if task.requested { task.finish(nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                guard pending === task else { return }
+                task.restore()
+                task.finish("No paste detected · Copy from Recents")
+            }
+        }
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        guard type == .string, item.setString(text, forType: type) else { return }
+        DispatchQueue.main.async { [self] in
+            requested = true
+            if sent { finish(nil) }
+        }
+    }
+
+    private func finish(_ message: String?) {
+        let callback = completion
+        completion = nil
+        callback?(message)
+    }
+
+    static func restoreOnExit() { pending?.restore() }
+
+    private func restore() {
+        guard Self.pending === self else { return }
+        Self.pending = nil
+        guard board.changeCount == written else { return }
+        board.clearContents()
+        if !saved.isEmpty { board.writeObjects(saved) }
     }
 
     private static func snapshot(_ board: NSPasteboard) -> [NSPasteboardItem]? {

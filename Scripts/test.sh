@@ -16,3 +16,5 @@ if [[ -e .build/test/english-speech.wav ]]; then samples+=(.build/test/english-s
 .build/test/engine "${1:-.build/TinyScribe.app/Contents/Resources}" "${samples[@]}"
 swiftc -O Sources/FunctionKey.swift Sources/Shortcuts.swift Tests/ShortcutEvents.swift -o .build/test/shortcuts
 .build/test/shortcuts
+swiftc -O Sources/Insertion.swift Tests/PasteTests.swift -o .build/test/insertion
+.build/test/insertion
